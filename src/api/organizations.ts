@@ -29,7 +29,7 @@ export type OrgMember = {
   profile_id: string;
   role: string;
   created_at: string;
-  profiles?: { id: string; full_name: string | null; email: string | null } | null;
+  profiles?: { id: string; full_name: string | null; initials: string | null } | null;
 };
 
 export type OrgDetail = Organization & {

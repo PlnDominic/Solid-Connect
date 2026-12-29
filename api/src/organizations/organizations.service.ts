@@ -83,7 +83,7 @@ export class OrganizationsService {
     const [{ data: members }, { data: projects }, { data: recurring }] = await Promise.all([
       this.supabase.client
         .from('organization_members')
-        .select('profile_id, role, created_at, profiles(id, full_name, initials, email, phone)')
+        .select('profile_id, role, created_at, profiles(id, full_name, initials)')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: true }),
       this.supabase.client
