@@ -1,10 +1,13 @@
+import type { RequestsService } from '../requests/requests.service';
+import type { SupabaseService } from '../supabase/supabase.service';
+import type { UsersService } from '../users/users.service';
 import { OrganizationsService } from './organizations.service';
 
 describe('OrganizationsService.get', () => {
   it('returns members with their public profile fields only', async () => {
     const selects: Record<string, string> = {};
     const from = (table: string) => {
-      const query: any = {
+      const query = {
         select: (columns: string) => {
           selects[table] = columns;
           return query;
