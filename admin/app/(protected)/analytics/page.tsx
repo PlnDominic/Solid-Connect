@@ -1,3 +1,4 @@
+import { fetchAll } from '../../../lib/fetchAll';
 import { redirect } from 'next/navigation';
 import { createAdminClient, requireAdmin } from '../../../lib/admin';
 
@@ -323,9 +324,20 @@ export default async function AnalyticsPage() {
       .select('id, rating, created_at, provider_id, customer_id, job_id')
       .order('created_at', { ascending: false })
       .limit(5),
-    supabase.from('provider_categories').select('category_id, categories(name)'),
-    supabase.from('jobs').select('started_at').gte('started_at', windowStart),
-    supabase.from('profiles').select('created_at').eq('role', 'provider').gte('created_at', windowStart),
+    fetchAll((from, to) =>
+      supabase
+        .from('provider_categories')
+        .select('category_id, categories(name)')
+        .order('provider_id')
+        .order('category_id')
+        .range(from, to),
+    ),
+    fetchAll((from, to) =>
+      supabase.from('jobs').select('started_at').gte('started_at', windowStart).order('id').range(from, to),
+    ),
+    fetchAll((from, to) =>
+      supabase.from('profiles').select('created_at').eq('role', 'provider').gte('created_at', windowStart).order('id').range(from, to),
+    ),
     supabase.rpc('admin_area_coverage'),
     supabase.from('profiles').select('id', { count: 'exact', head: true }),
     supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
@@ -395,11 +407,10 @@ export default async function AnalyticsPage() {
       catCounts[cat] = (catCounts[cat] || 0) + 1;
     }
   } else {
-    const { data: providerCats } = await supabase
-      .from('profiles')
-      .select('provider_category')
-      .eq('role', 'provider');
-    for (const p of providerCats ?? []) {
+    const { data: providerCats } = await fetchAll((from, to) =>
+      supabase.from('profiles').select('provider_category').eq('role', 'provider').order('id').range(from, to),
+    );
+    for (const p of providerCats) {
       const raw = p.provider_category || 'Uncategorized';
       for (const part of raw.split('·').map((s: string) => s.trim()).filter(Boolean)) {
         catCounts[part] = (catCounts[part] || 0) + 1;

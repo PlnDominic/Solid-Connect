@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { signPrivateUrls } from '../../../lib/storage';
 import { createAdminClient, requireAdmin } from '../../../lib/admin';
 import { placeProvider, placeRequest } from '../../../lib/mapPoints';
+import { fetchAll } from '../../../lib/fetchAll';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { AutoRefresh } from '../live/AutoRefresh';
 import { AdminMap, type MapProvider, type MapRequest } from './AdminMap';
@@ -26,19 +27,39 @@ export default async function MapPage() {
   const supabase = createAdminClient();
 
   const [providersRes, presenceRes, areasRes, requestsRes] = await Promise.all([
-    supabase
-      .from('profiles')
-      .select('id, full_name, initials, photo_url, provider_category, provider_rating, provider_jobs_count, provider_verified, availability_mode, area, location, suspended_at')
-      .eq('role', 'provider')
-      .limit(5000),
-    supabase.from('provider_presence').select('provider_id, lat, lng, updated_at'),
-    supabase.from('provider_service_areas').select('provider_id, city_name, center, created_at').order('created_at', { ascending: true }),
-    supabase
-      .from('service_requests')
-      .select('id, customer_id, category_label, location_label, status, request_mode, customer_budget, budget_min, budget_max, photos, created_at')
-      .in('status', OPEN_REQUEST_STATUSES)
-      .order('created_at', { ascending: false })
-      .limit(2000),
+    // Each request returns at most 1,000 rows, so these read in pages.
+    fetchAll(
+      (from, to) =>
+        supabase
+          .from('profiles')
+          .select('id, full_name, initials, photo_url, provider_category, provider_rating, provider_jobs_count, provider_verified, availability_mode, area, location, suspended_at')
+          .eq('role', 'provider')
+          .order('id')
+          .range(from, to),
+      5000,
+    ),
+    fetchAll((from, to) =>
+      supabase.from('provider_presence').select('provider_id, lat, lng, updated_at').order('provider_id').range(from, to),
+    ),
+    fetchAll((from, to) =>
+      supabase
+        .from('provider_service_areas')
+        .select('provider_id, city_name, center, created_at')
+        .order('created_at', { ascending: true })
+        .order('id')
+        .range(from, to),
+    ),
+    fetchAll(
+      (from, to) =>
+        supabase
+          .from('service_requests')
+          .select('id, customer_id, category_label, location_label, status, request_mode, customer_budget, budget_min, budget_max, photos, created_at')
+          .in('status', OPEN_REQUEST_STATUSES)
+          .order('created_at', { ascending: false })
+          .order('id')
+          .range(from, to),
+      2000,
+    ),
   ]);
 
   const presenceById = new Map((presenceRes.data ?? []).map((p) => [p.provider_id as string, p]));

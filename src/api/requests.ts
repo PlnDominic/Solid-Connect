@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, isApiConfigured } from '../lib/api';
 import { useRealtimeInvalidate } from '../hooks/useRealtimeInvalidate';
 import { supabase } from '../lib/supabase';
+import { fetchAll, fetchByIds } from '../lib/fetchAll';
 import { compressImage } from '../lib/imageCompression';
 import type { BadgeKind, Profile, Quote, ServiceRequest } from '../types/database';
 
@@ -257,18 +258,19 @@ export function useFeedRequests(myProviderId: string | null) {
           }));
       }
 
-      const { data: me } = (await supabase
-        .from('profiles')
-        .select('provider_category,area')
-        .eq('id', myProviderId as string)
-        .maybeSingle()) as { data: Pick<Profile, 'provider_category' | 'area'> | null };
-
-      const { data: requests, error } = await supabase
-        .from('service_requests')
-        .select('*')
-        .in('status', ['open', 'matching', 'quoted'])
-        .order('created_at', { ascending: false })
-        .limit(40);
+      const [{ data: me }, { data: requests, error }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('provider_category,area')
+          .eq('id', myProviderId as string)
+          .maybeSingle() as unknown as Promise<{ data: Pick<Profile, 'provider_category' | 'area'> | null }>,
+        supabase
+          .from('service_requests')
+          .select('*')
+          .in('status', ['open', 'matching', 'quoted'])
+          .order('created_at', { ascending: false })
+          .limit(40),
+      ]);
       if (error) throw error;
       if (!requests?.length) return [];
 
@@ -276,21 +278,17 @@ export function useFeedRequests(myProviderId: string | null) {
       // and already excludes DISMISSED - see api/src/requests/requests.
       // service.ts providerFeed), this fallback queries service_requests
       // itself, so a dismissal needs to be filtered back out here.
-      const { data: dismissed } = await supabase
-        .from('request_opportunities')
-        .select('request_id')
-        .eq('provider_id', myProviderId as string)
-        .eq('status', 'DISMISSED')
-        .in('request_id', requests.map((r) => r.id));
+      const ids = requests.map((r) => r.id);
+      const [{ data: dismissed }, { data: myQuotes, error: qErr }] = await Promise.all([
+        supabase
+          .from('request_opportunities')
+          .select('request_id')
+          .eq('provider_id', myProviderId as string)
+          .eq('status', 'DISMISSED')
+          .in('request_id', ids),
+        supabase.from('quotes').select('*').eq('provider_id', myProviderId as string).in('request_id', ids),
+      ]);
       const dismissedIds = new Set((dismissed ?? []).map((d) => d.request_id));
-      const { data: myQuotes, error: qErr } = await supabase
-        .from('quotes')
-        .select('*')
-        .eq('provider_id', myProviderId as string)
-        .in(
-          'request_id',
-          requests.map((r) => r.id),
-        );
       if (qErr) throw qErr;
       const byRequest = new Map((myQuotes ?? []).map((q) => [q.request_id, q]));
 
@@ -362,11 +360,15 @@ export function useProviderRequestHistory(providerId: string | null) {
   return useQuery({
     queryKey: ['providerRequestHistory', providerId],
     queryFn: async (): Promise<ProviderRequestHistoryItem[]> => {
-      const { data: quotes, error: quotesError } = await supabase
-        .from('quotes')
-        .select('*')
-        .eq('provider_id', providerId as string)
-        .order('created_at', { ascending: false });
+      const { data: quotes, error: quotesError } = await fetchAll<Quote>((from, to) =>
+        supabase
+          .from('quotes')
+          .select('*')
+          .eq('provider_id', providerId as string)
+          .order('created_at', { ascending: false })
+          .order('id')
+          .range(from, to),
+      );
       if (quotesError) throw quotesError;
 
       const { data: directRows, error: directError } = await supabase
@@ -382,10 +384,9 @@ export function useProviderRequestHistory(providerId: string | null) {
       );
       if (!requestIds.length) return [];
 
-      const { data: requests, error: requestsError } = await supabase
-        .from('service_requests')
-        .select('*')
-        .in('id', requestIds);
+      const { data: requests, error: requestsError } = await fetchByIds<ServiceRequest>(requestIds, (ids) =>
+        supabase.from('service_requests').select('*').in('id', ids),
+      );
       if (requestsError) throw requestsError;
       const requestById = new Map((requests ?? []).map((r) => [r.id, r as ServiceRequest]));
 
@@ -513,18 +514,38 @@ export function useProviderQuoteStats(providerId: string | null) {
   return useQuery({
     queryKey: ['providerQuoteStats', providerId],
     queryFn: async (): Promise<{ total: number; acceptanceRate: number | null; avgResponseMins: number | null }> => {
-      const { data: quotes, error } = await supabase
-        .from('quotes')
-        .select('status, created_at, request_id')
-        .eq('provider_id', providerId as string);
+      // The database adds these up (0095), for the signed-in provider only.
+      const { data: session } = await supabase.auth.getSession();
+      if (session.session?.user?.id === providerId) {
+        const summary = await supabase.rpc('my_quote_stats');
+        if (!summary.error) {
+          const row = (summary.data as { total: number; acceptance_rate: number | null; avg_response_mins: number | null }[])[0];
+          return {
+            total: row?.total ?? 0,
+            acceptanceRate: row?.acceptance_rate ?? null,
+            avgResponseMins: row?.avg_response_mins ?? null,
+          };
+        }
+        if (summary.error.code !== 'PGRST202') throw summary.error;
+      }
+
+      // Database not migrated to 0095 yet.
+      const { data: quotes, error } = await fetchAll<Pick<Quote, 'status' | 'created_at' | 'request_id'>>((from, to) =>
+        supabase
+          .from('quotes')
+          .select('status, created_at, request_id')
+          .eq('provider_id', providerId as string)
+          .order('id')
+          .range(from, to),
+      );
       if (error) throw error;
       const rows = quotes ?? [];
       if (!rows.length) return { total: 0, acceptanceRate: null, avgResponseMins: null };
 
-      const { data: sourceRequests } = await supabase
-        .from('service_requests')
-        .select('id, created_at')
-        .in('id', rows.map((r) => r.request_id));
+      const { data: sourceRequests } = await fetchByIds<Pick<ServiceRequest, 'id' | 'created_at'>>(
+        rows.map((r) => r.request_id),
+        (ids) => supabase.from('service_requests').select('id, created_at').in('id', ids),
+      );
       const requestCreatedById = new Map((sourceRequests ?? []).map((r) => [r.id, r.created_at]));
 
       const accepted = rows.filter((r) => r.status === 'accepted').length;
@@ -693,7 +714,8 @@ export function useNotifications(userId: string | null) {
   return useQuery({
     queryKey: ['notifications', userId],
     enabled: !!userId,
-    refetchInterval: 15_000,
+    // Realtime delivers new ones; this only covers a missed event.
+    refetchInterval: 60_000,
     queryFn: async () => {
       if (isApiConfigured()) {
         const res = await apiFetch<{ data: import('../types/database').AppNotification[] }>(

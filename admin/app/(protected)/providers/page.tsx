@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { createServerSupabase } from '../../../lib/supabase';
 import { withContacts, idsByContact, idMatchClause } from '../../../lib/phones';
+import { fetchAll } from '../../../lib/fetchAll';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Pagination, PAGE_SIZE, parsePage, clampPage } from '../../components/Pagination';
 import { SortHeader } from '../../components/SortHeader';
@@ -50,7 +51,9 @@ export default async function ProvidersPage({ searchParams }: Props) {
     { data: categoryRows, error: categoryError },
   ] = await Promise.all([
     countQuery(),
-    supabase.from('profiles').select('provider_category').eq('role', 'provider'),
+    fetchAll((from, to) =>
+      supabase.from('profiles').select('provider_category').eq('role', 'provider').order('id').range(from, to),
+    ),
   ]);
 
   const total = filteredTotal ?? 0;

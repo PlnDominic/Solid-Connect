@@ -26,8 +26,11 @@ export function useRealtimeInvalidate(options: {
   events?: Array<'INSERT' | 'UPDATE' | 'DELETE'>;
   queryKeys: QueryKey[];
   enabled?: boolean;
+  /** Wait this long (plus up to as much again, at random) and refetch once
+   * for every change seen meanwhile. 0 refetches at once. */
+  delayMs?: number;
 }) {
-  const { channel, table, filter, events = ['INSERT', 'UPDATE'], queryKeys, enabled = true } = options;
+  const { channel, table, filter, events = ['INSERT', 'UPDATE'], queryKeys, enabled = true, delayMs = 0 } = options;
   const queryClient = useQueryClient();
   const eventsKey = events.join(',');
   // Supabase's client.channel(topic) reuses an existing channel object when
@@ -41,21 +44,28 @@ export function useRealtimeInvalidate(options: {
   useEffect(() => {
     if (!enabled) return;
 
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const invalidate = () => {
+      pending = null;
+      for (const key of queryKeys) {
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+    };
     let builder = supabase.channel(`${channel}:${instanceId}`);
     for (const event of events) {
       builder = builder.on(
         'postgres_changes' as any,
         { event, schema: 'public', table, ...(filter ? { filter } : {}) } as any,
         () => {
-          for (const key of queryKeys) {
-            queryClient.invalidateQueries({ queryKey: key });
-          }
+          if (!delayMs) invalidate();
+          else if (!pending) pending = setTimeout(invalidate, delayMs * (1 + Math.random()));
         },
       );
     }
     builder.subscribe();
 
     return () => {
+      if (pending) clearTimeout(pending);
       supabase.removeChannel(builder);
     };
     // queryKeys is derived fresh each render from the ids already covered by

@@ -159,9 +159,15 @@ export class QuotesService {
         updated_at: new Date().toISOString(),
       })
       .eq('id', quoteId)
+      // Only if nobody accepted or revised it since it was read.
+      .eq('status', 'sent')
+      .eq('revision', (quote as { revision: number | null }).revision ?? 1)
       .select('*')
-      .single();
+      .maybeSingle();
     if (uErr) throw new BadRequestException({ code: 'QUOTE_REVISE_FAILED', message: uErr.message });
+    if (!updated) {
+      throw new ConflictException({ code: 'QUOTE_LOCKED', message: 'This quote changed. Refresh and try again.' });
+    }
     return updated;
   }
 

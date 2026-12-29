@@ -201,6 +201,8 @@ export function useJobBoard(viewerId: string | null) {
     table: 'job_posts',
     events: ['INSERT', 'UPDATE', 'DELETE'],
     queryKeys: [KEYS.board],
+    // Every provider watches the board: merge bursts and spread the refetches.
+    delayMs: 2000,
     enabled: !!viewerId,
   });
 

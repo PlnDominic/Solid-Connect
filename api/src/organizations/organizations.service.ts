@@ -35,27 +35,18 @@ export class OrganizationsService {
       throw new BadRequestException({ code: 'NAME_REQUIRED', message: 'Organization name is required.' });
     }
 
-    const { data: org, error } = await this.supabase.client
-      .from('organizations')
-      .insert({
+    // The organization and its owner are saved together.
+    const { data: org, error } = await this.supabase.client.rpc('api_create_organization', {
+      p_owner: profileId,
+      p_org: {
         name,
         description: dto.description?.trim() || '',
         phone: dto.phone?.trim() || null,
         email: dto.email?.trim() || null,
         area: dto.area?.trim() || null,
-        owner_id: profileId,
-        status: 'active',
-      })
-      .select('*')
-      .single();
-    if (error) throw new BadRequestException({ code: 'ORG_CREATE_FAILED', message: error.message });
-
-    const { error: memberErr } = await this.supabase.client.from('organization_members').insert({
-      organization_id: org.id,
-      profile_id: profileId,
-      role: 'owner',
+      },
     });
-    if (memberErr) throw new BadRequestException({ code: 'ORG_MEMBER_FAILED', message: memberErr.message });
+    if (error) throw new BadRequestException({ code: 'ORG_CREATE_FAILED', message: error.message });
 
     await this.grantOrgRole(profileId);
     return org;

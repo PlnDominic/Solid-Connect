@@ -7,6 +7,12 @@ import {
 import { SupabaseService } from '../supabase/supabase.service';
 import type { CreateThreadDto, SendMessageDto } from './dto/chat.dto';
 
+type DirectThread = {
+  id: string;
+  customer_hidden_at: string | null;
+  provider_hidden_at: string | null;
+};
+
 @Injectable()
 export class ChatService {
   constructor(private readonly supabase: SupabaseService) {}
@@ -22,6 +28,15 @@ export class ChatService {
       .order('created_at', { ascending: false });
     if (error) throw new BadRequestException({ code: 'THREAD_LIST_FAILED', message: error.message });
     return data ?? [];
+  }
+
+  async countUnread(userId: string, role: 'customer' | 'provider') {
+    const { data, error } = await this.supabase.client.rpc('count_unread_threads', {
+      p_user_id: userId,
+      p_role: role,
+    });
+    if (error) throw new BadRequestException({ code: 'THREAD_LIST_FAILED', message: error.message });
+    return Number(data ?? 0);
   }
 
   async getThread(threadId: string, userId: string) {
@@ -58,6 +73,28 @@ export class ChatService {
     }
 
     await this.assertMayOpen(customerId, providerId, dto);
+
+    // A direct chat has no request or job: reuse the one these two have.
+    if (!dto.requestId && !dto.jobId) {
+      const { data: existing } = (await this.supabase.client
+        .from('chat_threads')
+        .select('*')
+        .eq('customer_id', customerId)
+        .eq('provider_id', providerId)
+        .is('request_id', null)
+        .is('job_id', null)
+        .is('job_post_id', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()) as { data: DirectThread | null };
+      if (existing) {
+        const column = dto.asRole === 'customer' ? 'customer_hidden_at' : 'provider_hidden_at';
+        if (existing[column]) {
+          await this.supabase.client.from('chat_threads').update({ [column]: null }).eq('id', existing.id);
+        }
+        return existing;
+      }
+    }
 
     const { data, error } = await this.supabase.client
       .from('chat_threads')

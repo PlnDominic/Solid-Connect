@@ -37,6 +37,25 @@ export async function getOrCreateThread(input: {
       .eq('provider_id', input.providerId)
       .maybeSingle();
     if (existing) return existing;
+  } else if (!input.jobId) {
+    // A direct chat has no request or job: reuse the one these two have.
+    const { data: existing } = await supabase
+      .from('chat_threads')
+      .select('*')
+      .eq('customer_id', input.customerId)
+      .eq('provider_id', input.providerId)
+      .is('request_id', null)
+      .is('job_id', null)
+      .is('job_post_id', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (existing) {
+      // Opening it again brings it back if this side had deleted it.
+      const column = input.asRole === 'customer' ? 'customer_hidden_at' : 'provider_hidden_at';
+      if (existing[column]) await supabase.from('chat_threads').update({ [column]: null }).eq('id', existing.id);
+      return existing;
+    }
   }
   const { data, error } = await supabase
     .from('chat_threads')

@@ -27,6 +27,9 @@ select '0091 hire from a job post',
 union all
 select '0094 security fixes',
        to_regprocedure('public.not_suspended()') is not null
+union all
+select '0095 query fixes',
+       to_regprocedure('public.api_create_request(jsonb)') is not null
 order by change;
 
 -- To see the subscription switch, run this after 0088 shows true.

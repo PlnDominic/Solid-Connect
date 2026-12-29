@@ -21,6 +21,14 @@ export type AppUserRecord = {
   last_login_at: string | null;
 };
 
+type RoleRow = { roles?: { code?: string } | { code?: string }[] | null };
+
+function roleCodes(rows: RoleRow[]): RoleCode[] {
+  return rows
+    .map((row) => (Array.isArray(row.roles) ? row.roles[0]?.code : row.roles?.code))
+    .filter((c): c is string => typeof c === 'string') as RoleCode[];
+}
+
 @Injectable()
 export class UsersService {
   constructor(private readonly supabase: SupabaseService) {}
@@ -31,13 +39,13 @@ export class UsersService {
     phone?: string | null;
     fullName?: string | null;
   }): Promise<{ user: AppUserRecord; roles: RoleCode[]; created: boolean }> {
-    const existing = await this.findByAuthId(input.authUserId);
-    if (existing) {
+    const found = await this.findWithRoles(input.authUserId);
+    if (found) {
+      const { user: existing, roles } = found;
       // Writing this on every request is wasted work; hourly is enough.
       if (!existing.last_login_at || Date.now() - Date.parse(existing.last_login_at) > 60 * 60_000) {
         await this.touchLogin(existing.id);
       }
-      const roles = await this.getRoleCodes(existing.id);
       return { user: existing, roles, created: false };
     }
 
@@ -100,19 +108,29 @@ export class UsersService {
     return (data as AppUserRecord) ?? null;
   }
 
+  /** The user and their roles in one query: every signed-in request needs both. */
+  private async findWithRoles(authUserId: string): Promise<{ user: AppUserRecord; roles: RoleCode[] } | null> {
+    const { data, error } = (await this.supabase.client
+      .from('users')
+      .select('*, user_roles(roles(code))')
+      .eq('auth_user_id', authUserId)
+      .maybeSingle()) as {
+      data: (AppUserRecord & { user_roles?: RoleRow[] }) | null;
+      error: { message: string } | null;
+    };
+    if (error) throw new BadRequestException({ code: 'USER_LOOKUP_FAILED', message: error.message });
+    if (!data) return null;
+    const { user_roles, ...user } = data;
+    return { user, roles: roleCodes(user_roles ?? []) };
+  }
+
   async getRoleCodes(userId: string): Promise<RoleCode[]> {
     const { data, error } = await this.supabase.client
       .from('user_roles')
       .select('roles(code)')
       .eq('user_id', userId);
     if (error) throw new BadRequestException({ code: 'ROLES_LOOKUP_FAILED', message: error.message });
-    return (data ?? [])
-      .map((row: { roles?: { code?: string } | { code?: string }[] | null }) => {
-        const r = row.roles;
-        if (Array.isArray(r)) return r[0]?.code;
-        return r?.code;
-      })
-      .filter((c): c is RoleCode => typeof c === 'string');
+    return roleCodes(data ?? []);
   }
 
   async getActiveRole(authUserId: string): Promise<'customer' | 'provider' | null> {

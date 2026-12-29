@@ -33,10 +33,33 @@ export function parseStorageUrl(url: string | null | undefined): StorageRef | nu
   }
 }
 
-async function sign(ref: StorageRef): Promise<string | null> {
-  const { data, error } = await supabase.storage.from(ref.bucket).createSignedUrl(ref.path, SIGNED_FOR_SECONDS);
-  if (error || !data?.signedUrl) return null;
-  return data.signedUrl;
+type Waiting = { path: string; resolve: (url: string | null) => void };
+const queued = new Map<PrivateBucket, Waiting[]>();
+
+async function signQueued(bucket: PrivateBucket) {
+  const items = queued.get(bucket) ?? [];
+  queued.delete(bucket);
+  let signed: { signedUrl: string | null }[] | null = null;
+  try {
+    ({ data: signed } = await supabase.storage
+      .from(bucket)
+      .createSignedUrls(items.map((i) => i.path), SIGNED_FOR_SECONDS));
+  } catch {
+    // Fall through: each caller keeps the stored URL.
+  }
+  items.forEach((item, n) => item.resolve(signed?.[n]?.signedUrl || null));
+}
+
+/** Links asked for in the same moment (a chat full of photos) are signed in one request. */
+function sign(ref: StorageRef): Promise<string | null> {
+  return new Promise((resolve) => {
+    const items = queued.get(ref.bucket);
+    if (items) items.push({ path: ref.path, resolve });
+    else {
+      queued.set(ref.bucket, [{ path: ref.path, resolve }]);
+      setTimeout(() => void signQueued(ref.bucket), 0);
+    }
+  });
 }
 
 /** A link that can be shown right now for this stored URL. Returns the URL

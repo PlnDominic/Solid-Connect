@@ -147,8 +147,10 @@ export class ProvidersController {
 
   @Get(':id/service-areas')
   @Roles('CUSTOMER', 'PROVIDER', 'PROFESSIONAL', 'ORGANIZATION_MEMBER', 'ADMIN', 'SUPER_ADMIN')
-  async providerServiceAreas(@Param('id') id: string) {
-    const data = await this.location.listServiceAreas(id);
+  async providerServiceAreas(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const areas = (await this.location.listServiceAreas(id)) as Record<string, unknown>[];
+    // A radius centre is often the provider's home: only they get it back.
+    const data = user.id === id ? areas : areas.map((area) => ({ ...area, center: undefined }));
     return { data, meta: {} };
   }
 

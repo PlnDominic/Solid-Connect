@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { createServerSupabase } from '../../../lib/supabase';
 import { withContacts, idsByContact, idMatchClause } from '../../../lib/phones';
+import { fetchAll } from '../../../lib/fetchAll';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Pagination, PAGE_SIZE, parsePage, clampPage } from '../../components/Pagination';
 import { SortHeader } from '../../components/SortHeader';
@@ -52,7 +53,9 @@ export default async function CustomersPage({ searchParams }: Props) {
   // Job counts for just the rows on this page.
   const customerIds = rows.map(c => c.id);
   const { data: jobCounts, error: jobCountsError } = customerIds.length > 0
-    ? await supabase.from('jobs').select('customer_id').in('customer_id', customerIds)
+    ? await fetchAll((from, to) =>
+        supabase.from('jobs').select('customer_id').in('customer_id', customerIds).order('id').range(from, to),
+      )
     : { data: [], error: null };
 
   const errors = [countError?.message, listError?.message, jobCountsError?.message];

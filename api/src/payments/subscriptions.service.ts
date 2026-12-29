@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/com
 import { ConfigService } from '@nestjs/config';
 import { SupabaseService } from '../supabase/supabase.service';
 import { HubtelService } from './hubtel.service';
-import { nextPeriod, SUBSCRIPTION_REFERENCE, subscriptionReference, workAccess } from './subscription.rules';
+import { SUBSCRIPTION_REFERENCE, subscriptionReference, workAccess } from './subscription.rules';
 
 @Injectable()
 export class SubscriptionsService {
@@ -119,7 +119,7 @@ export class SubscriptionsService {
     if (!SUBSCRIPTION_REFERENCE.test(clientReference)) return;
     const { data: sub } = await this.supabase.client
       .from('provider_subscriptions')
-      .select('id, provider_id, period_days, status')
+      .select('id, status')
       .eq('client_reference', clientReference)
       .maybeSingle();
     if (!sub || sub.status !== 'pending') return;
@@ -127,20 +127,14 @@ export class SubscriptionsService {
     const check = await this.hubtel.isReferencePaid(clientReference);
     if (!check.paid) return;
 
-    const now = new Date();
-    const period = nextPeriod(now, await this.expiry(sub.provider_id as string), Number(sub.period_days));
-    await this.supabase.client
-      .from('provider_subscriptions')
-      .update({
-        status: 'paid',
-        paid_at: now.toISOString(),
-        starts_at: period.startsAt.toISOString(),
-        expires_at: period.expiresAt.toISOString(),
-        gateway_transaction_id: check.transactionId,
-        channel: check.channel,
-      })
-      .eq('id', sub.id)
-      .eq('status', 'pending'); // idempotent: a duplicate callback finds nothing pending
+    // Stacks the new year on any time left, one payment at a time. A duplicate
+    // callback finds nothing pending.
+    const { error } = await this.supabase.client.rpc('api_capture_subscription', {
+      p_subscription_id: sub.id,
+      p_transaction_id: check.transactionId,
+      p_channel: check.channel,
+    });
+    if (error) throw new BadRequestException({ code: 'SUBSCRIPTION_CAPTURE_FAILED', message: error.message });
   }
 
   private async trialUsed(providerId: string): Promise<boolean> {

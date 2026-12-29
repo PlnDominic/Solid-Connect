@@ -20,12 +20,16 @@ export async function bulkReviewVerifications(ids: string[], decision: 'approved
   const adminClient = createAdminClient();
   let count = 0;
 
+  // Read all the selected submissions once, not one at a time.
+  const { data: submissions, error: listError } = await adminClient
+    .from('provider_verifications')
+    .select('id, provider_id, status, verification_type')
+    .in('id', ids);
+  if (listError) return { error: listError.message };
+  const byId = new Map((submissions ?? []).map((s) => [s.id as string, s]));
+
   for (const id of ids) {
-    const { data: submission } = await adminClient
-      .from('provider_verifications')
-      .select('provider_id, status, verification_type')
-      .eq('id', id)
-      .maybeSingle();
+    const submission = byId.get(id);
     if (!submission || submission.status !== 'pending') continue;
 
     const { error } = await adminClient

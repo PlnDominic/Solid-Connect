@@ -31,6 +31,7 @@ export function useTopProviders() {
         .from('profiles')
         .select(PROFILE_COLUMNS)
         .eq('role', 'provider')
+        .is('suspended_at', null)
         .order('provider_rating', { ascending: false })
         .limit(3);
       if (error) throw error;
@@ -64,33 +65,31 @@ export function useAllProviders(
         if (geo) return geo;
       }
 
-      let query = supabase
-        .from('profiles')
-        .select(PROFILE_COLUMNS)
-        .eq('role', 'provider')
-        .is('suspended_at', null)
-        .order('provider_rating', { ascending: false })
-        .limit(limit ?? 1000);
-
+      let categoryId: string | null = null;
       if (categoryName) {
         const { data: cat } = await supabase
           .from('categories')
           .select('id')
           .eq('name', categoryName)
           .maybeSingle();
-        if (cat?.id) {
-          const { data: links, error: linkErr } = await supabase
-            .from('provider_categories')
-            .select('provider_id')
-            .eq('category_id', cat.id);
-          if (linkErr) throw linkErr;
-          const ids = [...new Set((links ?? []).map((l) => l.provider_id))];
-          if (!ids.length) return [];
-          query = query.in('id', ids);
-        } else {
-          // Fallback for joined labels like "Plumbing · Electrical"
-          query = query.ilike('provider_category', `%${categoryName}%`);
-        }
+        categoryId = cat?.id ?? null;
+      }
+
+      // The category is matched by a join, so one request covers any number
+      // of providers (a list of ids is cut off and makes the address too long).
+      let query = supabase
+        .from('profiles')
+        .select(categoryId ? `${PROFILE_COLUMNS}, provider_categories!inner(category_id)` : PROFILE_COLUMNS)
+        .eq('role', 'provider')
+        .is('suspended_at', null)
+        .order('provider_rating', { ascending: false })
+        .limit(limit ?? 1000);
+
+      if (categoryId) {
+        query = query.eq('provider_categories.category_id', categoryId);
+      } else if (categoryName) {
+        // Fallback for joined labels like "Plumbing · Electrical"
+        query = query.ilike('provider_category', `%${categoryName}%`);
       }
 
       const { data, error } = await query;

@@ -54,14 +54,20 @@ export default async function ReportsPage({ searchParams }: Props) {
     personIds.length
       ? supabase.from('profiles').select('id, full_name, role').in('id', personIds)
       : Promise.resolve({ data: [] as Person[], error: null }),
-    threadIds.length
-      ? supabase
+    // Each thread gets its own latest ten, so a busy chat can't crowd out the others.
+    Promise.all(
+      threadIds.map((threadId) =>
+        supabase
           .from('chat_messages')
           .select('thread_id, sender_id, text, image_url, created_at')
-          .in('thread_id', threadIds)
+          .eq('thread_id', threadId)
           .order('created_at', { ascending: false })
-          .limit(200)
-      : Promise.resolve({ data: [] as { thread_id: string; sender_id: string; text: string | null; image_url: string | null; created_at: string }[], error: null }),
+          .limit(10),
+      ),
+    ).then((results) => ({
+      data: results.flatMap((r) => r.data ?? []),
+      error: results.find((r) => r.error)?.error ?? null,
+    })),
   ]);
 
   const peopleMap: Record<string, Person> = {};

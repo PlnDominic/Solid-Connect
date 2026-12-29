@@ -8,6 +8,16 @@ import { SubscriptionsService } from '../payments/subscriptions.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import type { CreateRequestDto } from './dto/requests.dto';
 
+type Opportunity = {
+  request_id: string;
+  provider_id: string;
+  score: number;
+  distance_meters: number | null;
+  status: string;
+};
+
+const OPEN_FOR_PROVIDERS = ['open', 'matching', 'quoted', 'awaiting_provider'];
+
 @Injectable()
 export class RequestsService {
   constructor(
@@ -127,9 +137,10 @@ export class RequestsService {
       ? dto.locationLabel
       : `${dto.locationLabel}, Accra`;
 
-    const { data: request, error } = await this.supabase.client
-      .from('service_requests')
-      .insert({
+    // Saves the request and matches it in one transaction, so a failure
+    // leaves nothing half-done.
+    const { data, error } = await this.supabase.client.rpc('api_create_request', {
+      p_request: {
         customer_id: customerId,
         category_id: dto.categoryId,
         category_label: dto.categoryLabel || category.default_label,
@@ -141,116 +152,41 @@ export class RequestsService {
         location_label: locationLabel,
         match_radius_meters: dto.matchRadiusMeters ?? 10000,
         preferred_provider_id: dto.preferredProviderId ?? null,
-        ...(preferredTime ? { preferred_time: preferredTime, urgency: 'scheduled' } : {}),
+        preferred_time: preferredTime,
         request_mode: isDirect ? 'DIRECT' : 'GENERAL',
         status: isDirect ? 'awaiting_provider' : 'matching',
         organization_id: dto.organizationId ?? null,
         project_id: dto.projectId ?? null,
-      })
-      .select('*')
-      .single();
+      },
+    });
 
     if (error) {
       throw new BadRequestException({ code: 'REQUEST_CREATE_FAILED', message: error.message });
     }
 
-    await this.supabase.client.rpc('set_request_location_from_label', { p_request_id: request.id });
-
-    const opportunities = isDirect
-      ? await this.assignDirectProvider(request.id, dto.preferredProviderId!)
-      : await this.runMatching(request.id);
-
-    const { data: refreshed } = await this.supabase.client
-      .from('service_requests')
-      .select('*')
-      .eq('id', request.id)
-      .single();
-
-    return { request: refreshed ?? request, opportunities, matchedCount: opportunities.length };
-  }
-
-  /** Direct hire: notify only the chosen provider (no open matching). */
-  async assignDirectProvider(requestId: string, providerId: string) {
-    await this.supabase.client.from('request_opportunities').delete().eq('request_id', requestId);
-
-    const row = {
-      request_id: requestId,
-      provider_id: providerId,
-      score: 100,
-      distance_meters: null as number | null,
-      status: 'NOTIFIED',
+    const { request, opportunities } = data as {
+      request: { id: string } & Record<string, unknown>;
+      opportunities: Opportunity[];
     };
-
-    const { error: insErr } = await this.supabase.client.from('request_opportunities').insert(row);
-    if (insErr) {
-      throw new BadRequestException({ code: 'OPPORTUNITY_SAVE_FAILED', message: insErr.message });
-    }
-
-    await this.supabase.client
-      .from('service_requests')
-      .update({ matched_at: new Date().toISOString(), status: 'awaiting_provider' })
-      .eq('id', requestId);
-
-    return [row];
+    return { request, opportunities, matchedCount: opportunities.length };
   }
 
+  /** Matches again. Direct requests only ever notify the chosen provider. */
   async runMatching(requestId: string, limit = 20) {
-    const { data: existing } = await this.supabase.client
-      .from('service_requests')
-      .select('preferred_provider_id, request_mode')
-      .eq('id', requestId)
-      .maybeSingle();
-
-    if (existing?.preferred_provider_id || existing?.request_mode === 'DIRECT') {
-      if (!existing.preferred_provider_id) {
+    const { data, error } = await this.supabase.client.rpc('api_run_matching', {
+      p_request_id: requestId,
+      p_limit: limit,
+    });
+    if (error) {
+      if (error.message?.includes('DIRECT_MISSING_PROVIDER')) {
         throw new BadRequestException({
           code: 'DIRECT_MISSING_PROVIDER',
           message: 'Direct request has no preferred provider.',
         });
       }
-      return this.assignDirectProvider(requestId, existing.preferred_provider_id);
-    }
-
-    const { data: matches, error } = await this.supabase.client.rpc('match_providers_for_request', {
-      p_request_id: requestId,
-      p_limit: limit,
-    });
-    if (error) {
       throw new BadRequestException({ code: 'MATCH_FAILED', message: error.message });
     }
-
-    // Keep rows a provider has dismissed or quoted on.
-    await this.supabase.client
-      .from('request_opportunities')
-      .delete()
-      .eq('request_id', requestId)
-      .in('status', ['NOTIFIED', 'VIEWED']);
-
-    const rows = (matches ?? []).map(
-      (m: { provider_id: string; score: number; distance_meters: number | null }) => ({
-        request_id: requestId,
-        provider_id: m.provider_id,
-        score: m.score,
-        distance_meters: m.distance_meters,
-        status: 'NOTIFIED',
-      }),
-    );
-
-    if (rows.length) {
-      const { error: insErr } = await this.supabase.client
-        .from('request_opportunities')
-        .upsert(rows, { onConflict: 'request_id,provider_id', ignoreDuplicates: true });
-      if (insErr) {
-        throw new BadRequestException({ code: 'OPPORTUNITY_SAVE_FAILED', message: insErr.message });
-      }
-    }
-
-    await this.supabase.client
-      .from('service_requests')
-      .update({ matched_at: new Date().toISOString(), status: 'matching' })
-      .eq('id', requestId);
-
-    return rows;
+    return (data ?? []) as Opportunity[];
   }
 
   async acceptDirect(requestId: string, providerId: string) {
@@ -314,6 +250,18 @@ export class RequestsService {
       throw new BadRequestException({ code: 'NOTIFICATIONS_FAILED', message: error.message });
     }
     return data ?? [];
+  }
+
+  async countUnreadNotifications(userId: string) {
+    const { count, error } = await this.supabase.client
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .is('read_at', null);
+    if (error) {
+      throw new BadRequestException({ code: 'NOTIFICATIONS_FAILED', message: error.message });
+    }
+    return count ?? 0;
   }
 
   async markAllNotificationsRead(userId: string) {
@@ -407,10 +355,12 @@ export class RequestsService {
     const { data, error } = await this.supabase.client
       .from('request_opportunities')
       .select(
-        'id, score, distance_meters, status, created_at, request:request_id(id, category_label, description, photos, budget_min, budget_max, customer_budget, location_label, status, created_at, customer_id, request_mode, preferred_provider_id, rejection_reason)',
+        'id, score, distance_meters, status, created_at, request:request_id!inner(id, category_label, description, photos, budget_min, budget_max, customer_budget, location_label, status, created_at, customer_id, request_mode, preferred_provider_id, rejection_reason)',
       )
       .eq('provider_id', providerId)
       .in('status', ['NOTIFIED', 'VIEWED', 'QUOTED'])
+      // Filtered here, so closed requests don't use up the 40 places.
+      .in('request.status', OPEN_FOR_PROVIDERS)
       .order('created_at', { ascending: false })
       .limit(40);
     if (error) throw new BadRequestException({ code: 'FEED_FAILED', message: error.message });
@@ -452,19 +402,9 @@ export class RequestsService {
     }
     const quoteByRequest = new Map(myQuotes.map((q) => [q.request_id, q]));
 
-    return rows
-      .filter((r) => {
-        const status = r.request?.status;
-        return (
-          status === 'open' ||
-          status === 'matching' ||
-          status === 'quoted' ||
-          status === 'awaiting_provider'
-        );
-      })
-      .map((r) => ({
-        ...r,
-        myQuote: r.request?.id ? quoteByRequest.get(r.request.id) ?? null : null,
-      }));
+    return rows.map((r) => ({
+      ...r,
+      myQuote: r.request?.id ? quoteByRequest.get(r.request.id) ?? null : null,
+    }));
   }
 }

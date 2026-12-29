@@ -88,24 +88,11 @@ export class ProvidersLocationService {
     providerId: string,
     slots: Array<{ dayOfWeek: number; startTime: string; endTime: string; timezone?: string }>,
   ) {
-    const { error: delError } = await this.supabase.client
-      .from('provider_availability')
-      .delete()
-      .eq('provider_id', providerId);
-    if (delError) throw new BadRequestException({ code: 'AVAIL_CLEAR_FAILED', message: delError.message });
-
-    if (!slots.length) {
-      await this.setAvailabilityMode(providerId, 'SCHEDULE');
-      return [];
-    }
-    const rows = slots.map((s) => ({
-      provider_id: providerId,
-      day_of_week: s.dayOfWeek,
-      start_time: s.startTime,
-      end_time: s.endTime,
-      timezone: s.timezone ?? 'Africa/Accra',
-    }));
-    const { data, error } = await this.supabase.client.from('provider_availability').insert(rows).select('*');
+    // Replaced in one transaction: a bad slot keeps the old schedule.
+    const { data, error } = (await this.supabase.client.rpc('api_replace_weekly_availability', {
+      p_provider_id: providerId,
+      p_slots: slots,
+    })) as { data: Record<string, unknown>[] | null; error: { message: string } | null };
     if (error) throw new BadRequestException({ code: 'AVAIL_SAVE_FAILED', message: error.message });
     await this.setAvailabilityMode(providerId, 'SCHEDULE');
     return data ?? [];

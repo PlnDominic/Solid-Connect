@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { createServerSupabase } from '../../../lib/supabase';
+import { fetchAll } from '../../../lib/fetchAll';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { CreateCategoryForm } from './CreateCategoryForm';
 import { updateCategory, setCategoryActive } from './actions';
@@ -19,7 +20,9 @@ export default async function CategoriesPage({ searchParams }: Props) {
       .select('id, name, abbr, default_label, sort_order, budget_min, budget_max, active')
       .eq('active', status === 'active')
       .order('sort_order', { ascending: true }),
-    supabase.from('provider_categories').select('category_id'),
+    fetchAll((from, to) =>
+      supabase.from('provider_categories').select('category_id').order('provider_id').order('category_id').range(from, to),
+    ),
   ]);
 
   const errors = [catError?.message, countError?.message];
