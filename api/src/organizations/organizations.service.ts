@@ -354,8 +354,8 @@ export class OrganizationsService {
         const { data: claimed } = await this.supabase.client
           .from('recurring_services')
           .update({ last_run_at: now, next_run_at: next.toISOString() })
-          .eq('id', row.id)
-          .eq('next_run_at', row.next_run_at)
+          .eq('id', row.id as string)
+          .eq('next_run_at', row.next_run_at as string)
           .select('id');
         if (!claimed?.length) continue;
 
