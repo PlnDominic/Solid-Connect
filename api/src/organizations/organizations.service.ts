@@ -351,11 +351,12 @@ export class OrganizationsService {
         // Move the schedule on first, only if nobody else has, so a failure
         // or a second server can never create the same request twice.
         const next = nextRunAfter(row.cadence, new Date(row.next_run_at));
+        const due = row as { id: string; next_run_at: string };
         const { data: claimed } = await this.supabase.client
           .from('recurring_services')
           .update({ last_run_at: now, next_run_at: next.toISOString() })
-          .eq('id', row.id as string)
-          .eq('next_run_at', row.next_run_at as string)
+          .eq('id', due.id)
+          .eq('next_run_at', due.next_run_at)
           .select('id');
         if (!claimed?.length) continue;
 
