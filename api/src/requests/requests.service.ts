@@ -33,6 +33,33 @@ export class RequestsService {
       throw new BadRequestException({ code: 'CATEGORY_ARCHIVED', message: 'This service category is no longer accepting new requests.' });
     }
 
+    // This service writes with the server key, so check the organization here.
+    if (dto.projectId && !dto.organizationId) {
+      throw new BadRequestException({ code: 'ORG_REQUIRED', message: 'A project needs its organization.' });
+    }
+    if (dto.organizationId) {
+      const { data: member } = await this.supabase.client
+        .from('organization_members')
+        .select('profile_id')
+        .eq('organization_id', dto.organizationId)
+        .eq('profile_id', customerId)
+        .maybeSingle();
+      if (!member) {
+        throw new ForbiddenException({ code: 'NOT_ORG_MEMBER', message: 'Not a member of this organization.' });
+      }
+      if (dto.projectId) {
+        const { data: project } = await this.supabase.client
+          .from('projects')
+          .select('id')
+          .eq('id', dto.projectId)
+          .eq('organization_id', dto.organizationId)
+          .maybeSingle();
+        if (!project) {
+          throw new ForbiddenException({ code: 'PROJECT_NOT_FOUND', message: 'Project not found in this organization.' });
+        }
+      }
+    }
+
     const bandMin = category.budget_min ?? 0;
     const stated =
       dto.budget ??
@@ -192,7 +219,12 @@ export class RequestsService {
       throw new BadRequestException({ code: 'MATCH_FAILED', message: error.message });
     }
 
-    await this.supabase.client.from('request_opportunities').delete().eq('request_id', requestId);
+    // Keep rows a provider has dismissed or quoted on.
+    await this.supabase.client
+      .from('request_opportunities')
+      .delete()
+      .eq('request_id', requestId)
+      .in('status', ['NOTIFIED', 'VIEWED']);
 
     const rows = (matches ?? []).map(
       (m: { provider_id: string; score: number; distance_meters: number | null }) => ({
@@ -205,7 +237,9 @@ export class RequestsService {
     );
 
     if (rows.length) {
-      const { error: insErr } = await this.supabase.client.from('request_opportunities').insert(rows);
+      const { error: insErr } = await this.supabase.client
+        .from('request_opportunities')
+        .upsert(rows, { onConflict: 'request_id,provider_id', ignoreDuplicates: true });
       if (insErr) {
         throw new BadRequestException({ code: 'OPPORTUNITY_SAVE_FAILED', message: insErr.message });
       }

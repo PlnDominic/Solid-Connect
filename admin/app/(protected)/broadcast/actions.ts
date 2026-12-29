@@ -1,6 +1,7 @@
 'use server';
 
 import { createAdminClient, requirePermission } from '../../../lib/admin';
+import { fetchAll } from '../../../lib/fetchAll';
 import { logAdminAction } from '../../../lib/audit';
 
 type ActionResult = { error?: string; success?: boolean; count?: number };
@@ -21,17 +22,19 @@ export async function sendBroadcast(_prev: ActionResult, formData: FormData): Pr
   if (!body) return { error: 'Message body is required.' };
 
   const adminClient = createAdminClient();
-  let profileQuery = adminClient.from('profiles').select('id');
-  profileQuery = audience === 'everyone' ? profileQuery.in('role', ['customer', 'provider']) : profileQuery.eq('role', audience);
   // Promotional broadcasts (the default) only reach users who opted in -
   // docs/legal/privacy-policy.md §2 promises "product announcements" are
   // opt-in. "Essential" bypasses this for operational notices (outages,
   // policy changes) that every user needs regardless of preference.
-  if (!isEssential) profileQuery = profileQuery.eq('notification_prefs->>promotions', 'true');
-  const { data: recipients, error: recipientsError } = await profileQuery;
+  const { data: recipients, error: recipientsError } = await fetchAll((from, to) => {
+    let profileQuery = adminClient.from('profiles').select('id').order('id').range(from, to);
+    profileQuery = audience === 'everyone' ? profileQuery.in('role', ['customer', 'provider']) : profileQuery.eq('role', audience);
+    if (!isEssential) profileQuery = profileQuery.eq('notification_prefs->>promotions', 'true');
+    return profileQuery;
+  });
 
   if (recipientsError) return { error: recipientsError.message };
-  if (!recipients || recipients.length === 0) {
+  if (recipients.length === 0) {
     return {
       error: isEssential
         ? 'No matching recipients found.'
@@ -47,8 +50,10 @@ export async function sendBroadcast(_prev: ActionResult, formData: FormData): Pr
     data: { sentBy: admin.email },
   }));
 
-  const { error: insertError } = await adminClient.from('notifications').insert(rows);
-  if (insertError) return { error: insertError.message };
+  for (let i = 0; i < rows.length; i += 1000) {
+    const { error: insertError } = await adminClient.from('notifications').insert(rows.slice(i, i + 1000));
+    if (insertError) return { error: `Sent to ${i} of ${rows.length}, then failed: ${insertError.message}` };
+  }
 
   await logAdminAction(admin, 'SENT_BROADCAST', {
     targetType: 'notification',

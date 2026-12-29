@@ -2,16 +2,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { createAdminClient, requirePermission } from '../../../lib/admin';
+import { approvalPatch } from '../../../lib/verificationLevel';
 import { logAdminAction } from '../../../lib/audit';
 
 type BulkResult = { error?: string; success?: boolean; count?: number };
-
-const LEVEL_BY_TYPE: Record<string, string> = {
-  IDENTITY: 'IDENTITY_VERIFIED',
-  PROFESSION: 'PROFESSION_VERIFIED',
-  EXPERIENCE: 'EXPERIENCE_VERIFIED',
-  SOLID_CONNECT: 'SOLID_CONNECT_VERIFIED',
-};
 
 /** Approves or rejects several pending submissions in one action.
  * Processed sequentially (not in parallel) - this only ever runs against
@@ -47,11 +41,19 @@ export async function bulkReviewVerifications(ids: string[], decision: 'approved
     if (error) continue;
 
     if (decision === 'approved') {
-      const vType = submission.verification_type ?? 'IDENTITY';
-      const level = LEVEL_BY_TYPE[vType] ?? 'IDENTITY_VERIFIED';
-      const patch: Record<string, unknown> = { provider_verified: true, verification_level: level };
-      if (vType === 'SOLID_CONNECT') patch.provider_certified = true;
-      await adminClient.from('profiles').update(patch).eq('id', submission.provider_id);
+      const { data: profile, error: readError } = await adminClient
+        .from('profiles').select('verification_level').eq('id', submission.provider_id).maybeSingle();
+      const { error: profileError } = readError
+        ? { error: readError }
+        : await adminClient
+          .from('profiles')
+          .update(approvalPatch(submission.verification_type, profile?.verification_level))
+          .eq('id', submission.provider_id);
+      if (profileError) {
+        // Put it back in the queue so it is not shown as approved.
+        await adminClient.from('provider_verifications').update({ status: 'pending', reviewed_by: null, reviewed_at: null }).eq('id', id);
+        return { error: `Approved ${count}, then failed: ${profileError.message}` };
+      }
     }
 
     count += 1;

@@ -181,6 +181,8 @@ export function useLatestMessages(threadIds: string[]) {
   useRealtimeInvalidate({
     channel: 'latest_messages',
     table: 'chat_messages',
+    // Realtime accepts at most 100 values in an `in` filter.
+    filter: threadIds.length <= 100 ? `thread_id=in.(${threadIds.join(',')})` : undefined,
     queryKeys: [['latestMessages']],
     enabled: threadIds.length > 0,
   });

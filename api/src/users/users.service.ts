@@ -33,7 +33,10 @@ export class UsersService {
   }): Promise<{ user: AppUserRecord; roles: RoleCode[]; created: boolean }> {
     const existing = await this.findByAuthId(input.authUserId);
     if (existing) {
-      await this.touchLogin(existing.id);
+      // Writing this on every request is wasted work; hourly is enough.
+      if (!existing.last_login_at || Date.now() - Date.parse(existing.last_login_at) > 60 * 60_000) {
+        await this.touchLogin(existing.id);
+      }
       const roles = await this.getRoleCodes(existing.id);
       return { user: existing, roles, created: false };
     }

@@ -1,14 +1,8 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import { createAdminClient, requirePermission } from '../../../../lib/admin';
+import { approvalPatch } from '../../../../lib/verificationLevel';
 import { logAdminAction } from '../../../../lib/audit';
-
-const LEVEL_BY_TYPE: Record<string, string> = {
-  IDENTITY: 'IDENTITY_VERIFIED',
-  PROFESSION: 'PROFESSION_VERIFIED',
-  EXPERIENCE: 'EXPERIENCE_VERIFIED',
-  SOLID_CONNECT: 'SOLID_CONNECT_VERIFIED',
-};
 
 export async function reviewVerification(id: string, decision: 'approved' | 'rejected', formData: FormData) {
   const note = String(formData.get('note') ?? '').trim();
@@ -34,15 +28,18 @@ export async function reviewVerification(id: string, decision: 'approved' | 'rej
     .eq('status', 'pending');
   if (error) return { error: error.message };
   if (decision === 'approved') {
-    const vType = (submission as { verification_type?: string }).verification_type ?? 'IDENTITY';
-    const level = LEVEL_BY_TYPE[vType] ?? 'IDENTITY_VERIFIED';
-    const patch: Record<string, unknown> = {
-      provider_verified: true,
-      verification_level: level,
-    };
-    if (vType === 'SOLID_CONNECT') patch.provider_certified = true;
-    const { error: profileError } = await adminClient.from('profiles').update(patch).eq('id', submission.provider_id);
-    if (profileError) return { error: profileError.message };
+    const { data: profile, error: readError } = await adminClient
+      .from('profiles').select('verification_level').eq('id', submission.provider_id).maybeSingle();
+    const { error: profileError } = readError
+      ? { error: readError }
+      : await adminClient
+        .from('profiles')
+        .update(approvalPatch(submission.verification_type, profile?.verification_level))
+        .eq('id', submission.provider_id);
+    if (profileError) {
+      await adminClient.from('provider_verifications').update({ status: 'pending', reviewed_by: null, reviewed_at: null }).eq('id', id);
+      return { error: profileError.message };
+    }
   }
   await logAdminAction(
     admin,

@@ -20,9 +20,10 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
       - run: npm ci
-      - run: npm run lint
       - run: npm test -- --passWithNoTests
       - run: npm run build
+      # Last, so tests and build still report while older lint errors remain.
+      - run: npm run lint
 
   admin:
     name: Admin typecheck / test

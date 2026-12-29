@@ -1,4 +1,5 @@
-import { createAdminClient } from '../../../lib/admin';
+import { redirect } from 'next/navigation';
+import { createAdminClient, requireAdmin } from '../../../lib/admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -278,6 +279,7 @@ function BarChart({ data, labels, color = 'var(--accent)' }: { data: number[]; l
 
 /* ── page ─────────────────────────────────────────────────── */
 export default async function AnalyticsPage() {
+  if (!(await requireAdmin())) redirect('/login');
   const supabase = createAdminClient();
   const months = lastTwelveMonths();
   const windowStart = `${months[0].key}-01T00:00:00Z`;

@@ -67,11 +67,18 @@ export function useSignedUrls(urls: readonly string[] | null | undefined): strin
     staleTime: STALE_MS,
     gcTime: STALE_MS + 60_000,
     queryFn: async () => {
-      const out: string[] = [];
-      for (let i = 0; i < list.length; i += 1) {
-        const ref = refs[i];
-        out.push(ref ? ((await sign(ref)) ?? list[i]) : list[i]);
-      }
+      const out = [...list];
+      await Promise.all(PRIVATE_BUCKETS.map(async (bucket) => {
+        const indexes = refs.flatMap((r, i) => (r?.bucket === bucket ? [i] : []));
+        if (!indexes.length) return;
+        const { data: signed } = await supabase.storage
+          .from(bucket)
+          .createSignedUrls(indexes.map((i) => (refs[i] as StorageRef).path), SIGNED_FOR_SECONDS);
+        indexes.forEach((i, n) => {
+          const url = signed?.[n]?.signedUrl;
+          if (url) out[i] = url;
+        });
+      }));
       return out;
     },
   });

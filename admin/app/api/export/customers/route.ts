@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { requireAdmin } from '../../../../lib/admin';
 import { createServerSupabase } from '../../../../lib/supabase';
+import { fetchAll } from '../../../../lib/fetchAll';
 import { toCsv, csvResponse } from '../../../../lib/csv';
 import { idMatchClause, idsByContact, withContacts } from '../../../../lib/phones';
 
@@ -15,17 +16,20 @@ export async function GET(request: NextRequest) {
   const supabase = await createServerSupabase();
   const contactMatch = term ? idMatchClause(await idsByContact(supabase, term)) : '';
 
-  let query = supabase
-    .from('profiles')
-    .select('id, full_name, area, created_at')
-    .eq('role', 'customer')
-    .order('created_at', { ascending: false })
-    .limit(5000);
-  if (term) query = query.or(`full_name.ilike.%${term}%,area.ilike.%${term}%${contactMatch}`);
+  const { data, error } = await fetchAll((from, to) => {
+    let query = supabase
+      .from('profiles')
+      .select('id, full_name, area, created_at')
+      .eq('role', 'customer')
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(from, to);
+    if (term) query = query.or(`full_name.ilike.%${term}%,area.ilike.%${term}%${contactMatch}`);
 
-  const { data, error } = await query;
+    return query;
+  }, 5000);
   if (error) return new Response(error.message, { status: 500 });
 
-  const csv = toCsv(['full_name', 'email', 'phone', 'area', 'created_at'], await withContacts(supabase, data ?? []));
+  const csv = toCsv(['full_name', 'email', 'phone', 'area', 'created_at'], await withContacts(supabase, data));
   return csvResponse('customers.csv', csv);
 }

@@ -35,10 +35,17 @@ create policy "chat participants read chat media" on storage.objects
     and (
       (storage.foldername(name))[1] = auth.uid()::text
       or public.is_admin()
+      -- A file is shared with you only if its uploader sent it in a message
+      -- in a chat you are part of.
       or exists (
-        select 1 from public.chat_threads t
-        where (t.customer_id = auth.uid() and t.provider_id::text = (storage.foldername(name))[1])
-           or (t.provider_id = auth.uid() and t.customer_id::text = (storage.foldername(name))[1])
+        select 1 from public.chat_messages m
+        join public.chat_threads t on t.id = m.thread_id
+        where auth.uid() in (t.customer_id, t.provider_id)
+          and m.sender_id::text = (storage.foldername(objects.name))[1]
+          and (
+            right(split_part(m.image_url, '?', 1), length(objects.name) + 1) = '/' || objects.name
+            or right(split_part(m.audio_url, '?', 1), length(objects.name) + 1) = '/' || objects.name
+          )
       )
     )
   );
@@ -53,13 +60,17 @@ create policy "people involved read request photos" on storage.objects
       or public.is_admin()
       or exists (
         select 1 from public.service_requests r
-        where r.customer_id::text = (storage.foldername(name))[1]
+        cross join lateral unnest(r.photos) as photo
+        where r.customer_id::text = (storage.foldername(objects.name))[1]
+          and right(split_part(photo, '?', 1), length(objects.name) + 1) = '/' || objects.name
           and public.can_view_request(r.id)
       )
       or exists (
         select 1 from public.job_posts jp
-        where jp.customer_id::text = (storage.foldername(name))[1]
-          and (jp.status = 'open' or public.has_job_post_interest(jp.id))
+        cross join lateral unnest(jp.photos) as photo
+        where jp.customer_id::text = (storage.foldername(objects.name))[1]
+          and right(split_part(photo, '?', 1), length(objects.name) + 1) = '/' || objects.name
+          and ((jp.status = 'open' and jp.expires_at > now()) or public.has_job_post_interest(jp.id))
       )
     )
   );

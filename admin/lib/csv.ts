@@ -3,7 +3,10 @@
  * data export - not meant for huge tables (no streaming). */
 export function toCsv(columns: string[], rows: Array<Record<string, unknown>>): string {
   const escape = (value: unknown): string => {
-    const s = value == null ? '' : String(value);
+    let s = value == null ? '' : String(value);
+    // Spreadsheets run text starting with these as a formula. Numbers and
+    // phone numbers stay as they are.
+    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s().]+$/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [columns.join(',')];

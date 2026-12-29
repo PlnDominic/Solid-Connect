@@ -57,11 +57,13 @@ create table public.profiles (id uuid primary key, full_name text, suspended_at 
 revoke select on public.profiles from anon, authenticated;
 grant select (id, full_name, suspended_at, suspended_reason, suspended_by) on public.profiles to anon, authenticated;
 create table public.chat_threads (id uuid primary key default gen_random_uuid(), customer_id uuid, provider_id uuid);
-create table public.service_requests (id uuid primary key, customer_id uuid not null);
+create table public.service_requests (id uuid primary key, customer_id uuid not null, photos text[] not null default '{}');
+create table public.chat_messages (thread_id uuid, sender_id uuid, image_url text, audio_url text);
+grant select on public.chat_messages to authenticated;
 create table public.request_viewers (request_id uuid, user_id uuid);
 create function public.can_view_request(p_request_id uuid) returns boolean language sql stable security definer set search_path = public
   as $$ select exists (select 1 from public.request_viewers v where v.request_id = p_request_id and v.user_id = auth.uid()) $$;
-create table public.job_posts (id uuid primary key default gen_random_uuid(), customer_id uuid not null, status text not null default 'open');
+create table public.job_posts (id uuid primary key default gen_random_uuid(), customer_id uuid not null, status text not null default 'open', photos text[] not null default '{}', expires_at timestamptz not null default now() + interval '14 days');
 create table public.job_post_interests (post_id uuid, provider_id uuid);
 create function public.has_job_post_interest(p_post_id uuid) returns boolean language sql stable security definer set search_path = public
   as $$ select exists (select 1 from public.job_post_interests i where i.post_id = p_post_id and i.provider_id = auth.uid()) $$;
@@ -74,7 +76,13 @@ insert into public.admins values ('${ID.ada}');
 insert into public.profiles (id, full_name, suspended_at, suspended_reason, suspended_by) values
   ('${ID.alice}', 'Alice', null, null, null), ('${ID.susp}', 'Sam', now(), 'Fake documents', '${ID.ada}');
 insert into public.chat_threads (customer_id, provider_id) values ('${ID.alice}', '${ID.pat}');
-insert into public.service_requests values ('${ID.req}', '${ID.alice}');
+insert into public.service_requests values ('${ID.req}', '${ID.alice}', '{https://x/storage/v1/object/public/request-photos/${ID.alice}/r.jpg}');
+insert into public.chat_messages (thread_id, sender_id, image_url, audio_url)
+  select t.id, m.sender::uuid, m.image, m.audio from public.chat_threads t, (values
+    ('${ID.alice}', 'https://x/storage/v1/object/public/chat-photos/${ID.alice}/a.jpg', null),
+    ('${ID.pat}', 'https://x/storage/v1/object/public/chat-photos/${ID.pat}/p.jpg', null),
+    ('${ID.alice}', null, 'https://x/storage/v1/object/public/chat-audio/${ID.alice}/a.m4a')
+  ) as m(sender, image, audio);
 insert into public.request_viewers values ('${ID.req}', '${ID.pat}');
 insert into storage.objects (bucket_id, name) values
   ('chat-photos', '${ID.alice}/a.jpg'), ('chat-photos', '${ID.pat}/p.jpg'),
@@ -141,13 +149,19 @@ async function main() {
   const anonList = await as('anon', `select count(*)::int as n from storage.objects where bucket_id in ('chat-photos', 'chat-audio', 'request-photos')`);
   check('a signed-out visitor cannot list private buckets', anonList.ok && anonList.rows[0].n === 0, JSON.stringify(anonList));
 
+  // Someone who opens their own chat with a person, and posts that person's
+  // file address in it, still gets nothing.
+  await db.exec(`insert into public.chat_threads (customer_id, provider_id) values ('${ID.bob}', '${ID.alice}')`);
+  await db.exec(`insert into public.chat_messages select id, '${ID.bob}', 'https://x/storage/v1/object/public/chat-photos/${ID.alice}/a.jpg', null from public.chat_threads where customer_id = '${ID.bob}'`);
+  check('opening a chat with someone does not expose their files', !(await canRead(ID.bob, 'chat-photos', `${ID.alice}/a.jpg`)));
+
   console.log('\nrequest photos');
   check('the customer can read their own', await canRead(ID.alice, 'request-photos', `${ID.alice}/r.jpg`));
   check('a provider who can see the request can read its photo', await canRead(ID.pat, 'request-photos', `${ID.alice}/r.jpg`));
   check('a provider with no link to the request cannot', !(await canRead(ID.quinn, 'request-photos', `${ID.alice}/r.jpg`)));
   check('an admin can', await canRead(ID.ada, 'request-photos', `${ID.alice}/r.jpg`));
   check('a signed-out visitor cannot', !(await canRead('anon', 'request-photos', `${ID.alice}/r.jpg`)));
-  const post = (await db.query(`insert into public.job_posts (customer_id, status) values ('${ID.alice}', 'open') returning id`)).rows[0].id;
+  const post = (await db.query(`insert into public.job_posts (customer_id, status, photos) values ('${ID.alice}', 'open', '{https://x/storage/v1/object/public/request-photos/${ID.alice}/r.jpg}') returning id`)).rows[0].id;
   check('an open job post makes the customer\'s photos visible to signed-in providers', await canRead(ID.quinn, 'request-photos', `${ID.alice}/r.jpg`));
   await db.exec(`update public.job_posts set status = 'closed' where id = '${post}'`);
   check('once the post is closed they cannot see them again', !(await canRead(ID.quinn, 'request-photos', `${ID.alice}/r.jpg`)));

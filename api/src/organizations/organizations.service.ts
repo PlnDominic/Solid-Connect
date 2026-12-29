@@ -348,6 +348,17 @@ export class OrganizationsService {
     let processed = 0;
     for (const row of due) {
       try {
+        // Move the schedule on first, only if nobody else has, so a failure
+        // or a second server can never create the same request twice.
+        const next = nextRunAfter(row.cadence, new Date(row.next_run_at));
+        const { data: claimed } = await this.supabase.client
+          .from('recurring_services')
+          .update({ last_run_at: now, next_run_at: next.toISOString() })
+          .eq('id', row.id)
+          .eq('next_run_at', row.next_run_at)
+          .select('id');
+        if (!claimed?.length) continue;
+
         await this.requests.create(row.created_by, {
           categoryId: row.category_id,
           categoryLabel: row.category_label,
@@ -357,14 +368,10 @@ export class OrganizationsService {
           organizationId: row.organization_id,
           projectId: row.project_id ?? undefined,
         });
-        const next = nextRunAfter(row.cadence, new Date(row.next_run_at));
-        await this.supabase.client
-          .from('recurring_services')
-          .update({ last_run_at: now, next_run_at: next.toISOString() })
-          .eq('id', row.id);
         processed += 1;
-      } catch {
-        // Leave next_run_at so a later tick can retry; skip this row this round.
+      } catch (err) {
+        // This run is missed rather than repeated every minute.
+        console.error(`Recurring service ${row.id} failed`, err);
       }
     }
     return processed;

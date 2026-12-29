@@ -23,8 +23,13 @@ export function BiometricLockGate({ children }: { children: ReactNode }) {
 
   // Once the preference finishes loading, a cold launch starts locked if
   // the person has this turned on.
+  const startChecked = useRef(false);
   useEffect(() => {
-    if (loaded && enabled) setLocked(true);
+    if (!loaded || startChecked.current) return;
+    startChecked.current = true;
+    // Only at launch: turning the lock on in settings should not lock the
+    // person out of the screen they are on.
+    if (enabled) setLocked(true);
   }, [loaded, enabled]);
 
   useEffect(() => {

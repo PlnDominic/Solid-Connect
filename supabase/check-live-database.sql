@@ -24,6 +24,9 @@ select '0091 accept quotes',
 union all
 select '0091 hire from a job post',
        to_regprocedure('public.send_job_post_request(uuid,uuid,uuid,text,text,integer,text,text[],timestamptz)') is not null
+union all
+select '0094 security fixes',
+       to_regprocedure('public.not_suspended()') is not null
 order by change;
 
 -- To see the subscription switch, run this after 0088 shows true.

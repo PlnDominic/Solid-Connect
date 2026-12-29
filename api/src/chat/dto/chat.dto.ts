@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, IsUUID, IsUrl, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString, IsUUID, IsUrl, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class SendMessageDto {
   // Optional now - an image-only message has none. Service-layer
@@ -12,6 +12,16 @@ export class SendMessageDto {
   @IsOptional()
   @IsUrl()
   imageUrl?: string;
+
+  @IsOptional()
+  @IsUrl()
+  audioUrl?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(3600)
+  audioDurationSeconds?: number;
 }
 
 export class CreateThreadDto {

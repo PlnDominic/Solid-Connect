@@ -11,7 +11,7 @@ app backed by a real Supabase project (Postgres + RLS + Realtime).
 
 ## Status
 
-_Last updated 2026-09-13. Schema is at migration `0029`; this section is
+_Status notes below date from 2026-09-13 (migration `0029`); this section is
 kept in sync by hand, so if it looks stale, the migrations folder and git
 log are the source of truth, not this file._
 

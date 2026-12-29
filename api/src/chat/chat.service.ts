@@ -57,6 +57,8 @@ export class ChatService {
       }
     }
 
+    await this.assertMayOpen(customerId, providerId, dto);
+
     const { data, error } = await this.supabase.client
       .from('chat_threads')
       .insert({
@@ -71,23 +73,59 @@ export class ChatService {
     return data;
   }
 
+  /** This service writes with the server key, so it repeats the database's
+   * rules for who may open a chat. */
+  private async assertMayOpen(customerId: string, providerId: string, dto: CreateThreadDto) {
+    const refuse = (): never => {
+      throw new ForbiddenException({ code: 'THREAD_NOT_ALLOWED', message: 'You cannot open this chat.' });
+    };
+    if (customerId === providerId) refuse();
+    const db = this.supabase.client;
+
+    const { data: provider } = await db
+      .from('profiles').select('role, provider_category').eq('id', providerId).maybeSingle();
+    if (!provider || (provider.role !== 'provider' && !provider.provider_category)) refuse();
+
+    const { data: blocks } = await db
+      .from('user_blocks')
+      .select('blocker_id')
+      .in('blocker_id', [customerId, providerId])
+      .in('blocked_id', [customerId, providerId])
+      .limit(1);
+    if (blocks?.length) refuse();
+
+    if (dto.jobId) {
+      const { data: job } = await db.from('jobs').select('customer_id, provider_id').eq('id', dto.jobId).maybeSingle();
+      if (!job || job.customer_id !== customerId || job.provider_id !== providerId) refuse();
+    }
+    if (dto.requestId) {
+      const { data: request } = await db
+        .from('service_requests').select('customer_id').eq('id', dto.requestId).maybeSingle();
+      if (!request || request.customer_id !== customerId) refuse();
+    }
+    // A provider can only start a chat about a job they share.
+    if (dto.asRole === 'provider' && !dto.jobId) refuse();
+  }
+
   async listMessages(threadId: string, userId: string) {
     await this.getThread(threadId, userId);
     const { data, error } = await this.supabase.client
       .from('chat_messages')
       .select('*')
       .eq('thread_id', threadId)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: false })
+      // Newest first so the row cap can never cut off the latest messages.
+      .limit(1000);
     if (error) throw new BadRequestException({ code: 'MESSAGE_LIST_FAILED', message: error.message });
-    return data ?? [];
+    return (data ?? []).reverse();
   }
 
   async sendMessage(threadId: string, userId: string, dto: SendMessageDto) {
     const thread = await this.getThread(threadId, userId);
     const senderRole = thread.customer_id === userId ? 'customer' : 'provider';
     const text = dto.text?.trim() || null;
-    if (!text && !dto.imageUrl) {
-      throw new BadRequestException({ code: 'EMPTY_MESSAGE', message: 'Message text or an image is required.' });
+    if (!text && !dto.imageUrl && !dto.audioUrl) {
+      throw new BadRequestException({ code: 'EMPTY_MESSAGE', message: 'Message text, an image or a voice note is required.' });
     }
 
     const { data, error } = await this.supabase.client
@@ -98,6 +136,8 @@ export class ChatService {
         sender_role: senderRole,
         text,
         image_url: dto.imageUrl ?? null,
+        audio_url: dto.audioUrl ?? null,
+        audio_duration_seconds: dto.audioDurationSeconds == null ? null : Math.round(dto.audioDurationSeconds),
       })
       .select('*')
       .single();

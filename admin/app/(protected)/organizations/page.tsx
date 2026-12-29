@@ -1,5 +1,6 @@
+import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { createAdminClient } from '../../../lib/admin';
+import { createAdminClient, requireAdmin } from '../../../lib/admin';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Pagination, PAGE_SIZE, parsePage, clampPage } from '../../components/Pagination';
 
@@ -13,6 +14,7 @@ const sanitizeForFilter = (s: string) => s.replace(/[,()%_]/g, ' ').trim();
 export const dynamic = 'force-dynamic';
 
 export default async function OrganizationsPage({ searchParams }: Props) {
+  if (!(await requireAdmin())) redirect('/login');
   const { status: requested, q, page: pageRaw } = await searchParams;
   const status = statuses.includes(requested ?? '') ? requested! : 'all';
   const requestedPage = parsePage(pageRaw);

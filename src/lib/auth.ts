@@ -329,8 +329,8 @@ export async function isAppleSignInAvailable(): Promise<boolean> {
 }
 
 /**
- * Completes an OAuth redirect. Prefers PKCE (`?code=…` → exchangeCodeForSession);
- * falls back to implicit tokens in the query/hash for older Supabase projects.
+ * Completes an auth redirect with PKCE (`?code=…` → exchangeCodeForSession).
+ * Raw tokens in a link are never accepted: anyone can write such a link.
  */
 async function createSessionFromUrl(url: string) {
   const { params, errorCode } = getQueryParams(url);
@@ -343,14 +343,6 @@ async function createSessionFromUrl(url: string) {
 
   if (params.code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(params.code);
-    if (error) throw error;
-    return data;
-  }
-
-  const access_token = params.access_token;
-  const refresh_token = params.refresh_token;
-  if (access_token && refresh_token) {
-    const { data, error } = await supabase.auth.setSession({ access_token, refresh_token });
     if (error) throw error;
     return data;
   }

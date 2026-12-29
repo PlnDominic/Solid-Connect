@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { createAdminClient } from '../../../../lib/admin';
+import { notFound, redirect } from 'next/navigation';
+import { createAdminClient, requireAdmin } from '../../../../lib/admin';
 
 const stamp = (date: string | null | undefined) =>
   date ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(date)) : '—';
@@ -9,6 +9,7 @@ const currency = (n: number | null | undefined) => (n == null ? '—' : `GH₵${
 export const dynamic = 'force-dynamic';
 
 export default async function OrganizationDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  if (!(await requireAdmin())) redirect('/login');
   const { id } = await params;
   const supabase = createAdminClient();
 

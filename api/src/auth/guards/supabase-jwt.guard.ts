@@ -90,14 +90,12 @@ export class SupabaseJwtGuard implements CanActivate {
     let status: UserStatus;
     let activeRole: 'customer' | 'provider' | null;
     try {
-      const ensured = await this.users.ensureUser({
-        authUserId: sub,
-        email,
-        phone,
-      });
+      const [ensured, access] = await Promise.all([
+        this.users.ensureUser({ authUserId: sub, email, phone }),
+        this.users.getAccessState(sub),
+      ]);
       roles = ensured.roles.length ? ensured.roles : ['CUSTOMER'];
       status = ensured.user.status;
-      const access = await this.users.getAccessState(sub);
       activeRole = access.activeRole;
       // An admin suspension sets profiles.suspended_at (the admin site never
       // touches users.status), so honour it here as well.
