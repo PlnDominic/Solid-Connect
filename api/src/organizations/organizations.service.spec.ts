@@ -26,9 +26,9 @@ describe('OrganizationsService.get', () => {
       return query;
     };
     const service = new OrganizationsService(
-      { client: { from } } as any,
-      {} as any,
-      {} as any,
+      { client: { from } } as unknown as SupabaseService,
+      {} as UsersService,
+      {} as RequestsService,
     );
 
     await service.get('org', 'u');
